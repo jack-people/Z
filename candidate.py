@@ -2,7 +2,7 @@
 import torch
 from lab.model import Stream
 
-NODES = [['gate', 0, 2], ['diff', 4, 1], ['add', 5, 3]]
+NODES = [['diff', 1, 2], ['product', 4, 3], ['add', 5, 1], ['product', 6, 0]]
 
 
 def build():
@@ -29,23 +29,25 @@ def forward(self, history, latent):
     inputs_3 = getattr(self.inputs, "3")(getitem);  getitem = None
     tanh_3 = inputs_3.tanh();  inputs_3 = None
     expand_3 = tanh_3.expand(-1, 3, -1);  tanh_3 = None
-    sigmoid = expand_2.sigmoid();  expand_2 = None
-    mul_2 = expand * sigmoid;  expand = sigmoid = None
-    layers_0 = getattr(self.layers, "0")(mul_2);  mul_2 = None
+    sub_2 = expand_1 - expand_2;  expand_2 = None
+    layers_0 = getattr(self.layers, "0")(sub_2);  sub_2 = None
     tanh_4 = layers_0.tanh();  layers_0 = None
-    sub_2 = tanh_4 - expand_1;  tanh_4 = expand_1 = None
-    layers_1 = getattr(self.layers, "1")(sub_2);  sub_2 = None
+    mul_2 = tanh_4 * expand_3;  tanh_4 = expand_3 = None
+    layers_1 = getattr(self.layers, "1")(mul_2);  mul_2 = None
     tanh_5 = layers_1.tanh();  layers_1 = None
-    add = tanh_5 + expand_3;  tanh_5 = expand_3 = None
+    add = tanh_5 + expand_1;  tanh_5 = expand_1 = None
     layers_2 = getattr(self.layers, "2")(add);  add = None
     tanh_6 = layers_2.tanh();  layers_2 = None
-    output = self.output(tanh_6);  tanh_6 = None
-    tanh_7 = output.tanh();  output = None
-    chunk = tanh_7.chunk(2, -1);  tanh_7 = None
+    mul_3 = tanh_6 * expand;  tanh_6 = expand = None
+    layers_3 = getattr(self.layers, "3")(mul_3);  mul_3 = None
+    tanh_7 = layers_3.tanh();  layers_3 = None
+    output = self.output(tanh_7);  tanh_7 = None
+    tanh_8 = output.tanh();  output = None
+    chunk = tanh_8.chunk(2, -1);  tanh_8 = None
     getitem_2 = chunk[0]
     getitem_3 = chunk[1];  chunk = None
-    mul_3 = 0.008 * getitem_2;  getitem_2 = None
-    mul_4 = 0.5 * getitem_3;  getitem_3 = None
-    mul_5 = mul_4 * sub_1;  mul_4 = sub_1 = None
-    sub_3 = mul_3 - mul_5;  mul_3 = mul_5 = None
+    mul_4 = 0.008 * getitem_2;  getitem_2 = None
+    mul_5 = 0.5 * getitem_3;  getitem_3 = None
+    mul_6 = mul_5 * sub_1;  mul_5 = sub_1 = None
+    sub_3 = mul_4 - mul_6;  mul_4 = mul_6 = None
     return sub_3

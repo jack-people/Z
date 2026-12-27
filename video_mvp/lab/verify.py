@@ -1,10 +1,10 @@
 """Replay the promotion decision and rebuild the saved topology without importing artifacts."""
+from hashlib import sha256
 from pathlib import Path
 import sys
 
 import torch
-from pwsn.model import DIM, PWSN
-from pwsn.train import sha
+from pwsn.model import DIM
 from .data import DETAIL
 from .experiment import decide
 from .evolution import source
@@ -25,7 +25,9 @@ def verify(folder):
     for name,net in (("candidate",Stream(search["candidate"])),("champion",model)):
         path = folder/(name+".py")
         body = path.read_text(encoding="utf8")
-        if sha(path)!=search[name+"_sha256"] or body!=source(net):
+        # Git on Windows can check out LF blobs as CRLF. Hash the canonical
+        # source text, keeping the binary checkpoint check byte-for-byte.
+        if sha256(body.encode("utf8")).hexdigest()!=search[name+"_sha256"] or body!=source(net):
             raise ValueError(f"Source mismatch: {name}")
         compile(body,str(path),"exec")
         ticks = torch.randn(1,16,DIM+48*DETAIL)

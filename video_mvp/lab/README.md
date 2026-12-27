@@ -9,6 +9,7 @@
 ```bat
 git clone --depth 1 --single-branch --branch pwsn-lab https://github.com/jack-people/Z.git runs/lab/cloud
 git -C runs/lab/cloud pull --ff-only
+python -X utf8 -m lab.verify runs/lab/cloud
 python -X utf8 -m lab.predict --video "D:\videos\sample.mp4"
 ```
 

@@ -82,8 +82,9 @@ class EvolutionTests(unittest.TestCase):
             search = dict(parent=None,candidate=self.nodes,champion=best.nodes)
             for name,model in (("candidate",net),("champion",best)):
                 p = self.path/(name+".py")
-                p.write_text(source(model),encoding="utf8")
+                p.write_text(source(model),encoding="utf8",newline="\n")
                 search[name+"_sha256"] = sha(p)
+                p.write_text(source(model),encoding="utf8",newline="\r\n")
             val = {"incumbent":{"mse":[1.]*3},"candidate":{"mse":[.9 if accepted else 1.1]*3}}
             info = dict(accepted=accepted,validation=val,search=search,best_sha256=sha(weight))
             (self.path/"latest.json").write_text(json.dumps(info))

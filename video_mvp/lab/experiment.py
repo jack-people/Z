@@ -265,7 +265,7 @@ def run(out, device, cache, proposal_path=None):
         torch.save(dict(kind="stream" if isinstance(best,Stream) else "pwsn4",nodes=getattr(best,"nodes",None),
                         state=best.cpu().state_dict()),best_file)
     for filename,net in (("candidate.py",challenger),("champion.py",best)):
-        (out/filename).write_text(source(net),encoding="utf8")
+        (out/filename).write_text(source(net),encoding="utf8",newline="\n")
     search.update(champion=getattr(best,"nodes",None),
                   candidate_sha256=sha(out/"candidate.py"),champion_sha256=sha(out/"champion.py"))
     url = "https://github.com/jack-people/Z/actions/runs/"+os.environ.get("GITHUB_RUN_ID","")

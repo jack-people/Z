@@ -6,6 +6,12 @@ PWSN-4 读取 8 个连续的视听时间片，一次输出未来 1、8、30 片�
 
 [主干和预测头](video_mvp/pwsn/model.py) · [训练](video_mvp/pwsn/train.py) · [视频推理](video_mvp/pwsn/predict.py) · [实拍评测](video_mvp/pwsn/evaluate.py) · [完整实验说明](video_mvp/PWSN模型说明.md)
 
+## 云端连续记忆实验
+
+[查看最新结果与权重](https://github.com/jack-people/Z/tree/pwsn-lab) · [运行记录与手动触发](https://github.com/jack-people/Z/actions/workflows/pwsn.yml) · [评测规则、模型下载和本地试用](video_mvp/lab/README.md)
+
+云端实验保留四单元主干，增加跨片段记忆、192×108 图像细节和邻域预测。每天北京时间约 03:17 计划运行一轮，结果单独写入 `pwsn-lab` 分支。下文的原始 PWSN-4 和这组实验使用不同长度的视频，分数请在各自的实验内比较。
+
 ## 从源码开始
 
 仓库包含源码、测试、数据获取脚本和实验报告。报告中指向 `runs/` 的权重、样片和离线回放属于本地生成文件。下列命令从仓库根目录开始，在 Windows CMD 中执行，测试环境使用 Python 3.12。

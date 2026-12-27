@@ -39,7 +39,8 @@ def recipe(round_id, misses, weak):
     # Every fourth failure retries from the original PWSN-4 initialization.
     k = misses % 4
     emphasis = [1.,1.,1.]
-    emphasis[weak] = [1.,1.7,2.,1.25][k]
+    if round_id>1:
+        emphasis[weak] = [1.35,1.7,2.,1.25][k]
     # Additional retries gradually reduce step sizes, without repeating the same four trials.
     decay = 1 / (1 + .25*(misses//4))
     return dict(seed=70+round_id, chunk=[16,24,12,32][k], epochs=[3,3,4,4][k],
@@ -85,7 +86,7 @@ def fit(model, rows, cfg, device):
 
 
 @torch.no_grad()
-def measure(base, incumbent, challenger, rows, device):
+def measure(base, incumbent, challenger, rows, device, diagnostics=False):
     errors = {}
     carries = {}
     for observed, y in chunks(rows,24,device):
@@ -98,6 +99,11 @@ def measure(base, incumbent, challenger, rows, device):
                 preds[name] = pred.flatten(0,1)
             else:
                 preds[name] = preds["pwsn4"]
+        if diagnostics:
+            for part in ("memory","detail","spatial","direct"):
+                name = "without_"+part
+                pred, carries[name] = challenger(observed,carries.get(name),ablate=part)
+                preds[name] = pred.flatten(0,1)
         for name, pred in preds.items():
             e = (pred-y.flatten(0,1)).square().reshape(len(rows),-1,3,DIM)
             scores = torch.stack([q.mean(-1,dtype=torch.float64) for q in
@@ -172,7 +178,7 @@ def run(out, device, cache):
         return [shard(split,name,base,cache) for name in SPLITS[split]]
     challenger = candidate(base,incumbent,cfg,cfg["restart"]).to(device)
     fit(challenger,data("train"),cfg,device)
-    val = measure(base,incumbent,challenger,data("validation"),device)
+    val = measure(base,incumbent,challenger,data("validation"),device,diagnostics=True)
     accepted, gain = decide(val)
     best = challenger if accepted else incumbent
     best_name = f"stream-r{n}" if accepted else prev.get("best","PWSN-4")

@@ -22,7 +22,7 @@ class Stream(PWSN):
             nn.init.zeros_(layer.bias)
         self.register_buffer("step_scale",torch.tensor([.35,.8,1.]).reshape(1,3,1))
 
-    def recurrent(self, histories, extra, carry):
+    def recurrent(self, histories, extra, carry, reset=False):
         # Input B x T x 8 x D. Overlap is used for local statistics only.
         b, t = histories.shape[:2]
         core = self.backbone
@@ -35,6 +35,9 @@ class Stream(PWSN):
         state = x.new_zeros(UNITS,b,3,WIDTH) if not memory else memory[-1]
         readouts = []
         for i in range(t):
+            if reset:
+                memory = []
+                state = torch.zeros_like(state)
             gate = (logits[:,:,i:i+1]+core.decay_gate+core.time_gate).sigmoid()
             update = (v[:,:,i:i+1]+g[:,:,i:i+1]+core.feedback*state+
                       core.exchange*state.mean(2,keepdim=True)).tanh()
@@ -65,7 +68,7 @@ class Stream(PWSN):
                                 ((0,1),(2,1),(1,0),(1,2))],2)
         return adjacent.permute(0,3,4,2,1).reshape(-1,48,4,10)-now[:,:,None]
 
-    def corrections(self, x, detail, latent):
+    def corrections(self, x, detail, latent, ablate):
         now = x[:,-1,:VISION].reshape(-1,48,10)
         change = now-x[:,-2,:VISION].reshape(-1,48,10)
         obs = torch.cat((detail,now,change*10),-1)
@@ -73,11 +76,12 @@ class Stream(PWSN):
         head = self.spatial(torch.cat((obs[:,None].expand(-1,3,-1,-1),ctx),-1)).tanh()
         # Neighbor features and direct writes are independent of local motion.
         spatial = (head[...,:4,None]*self.neighbors(now)[:,None]).sum(-2)*.08
-        patch = spatial+head[...,4:]*.012
-        direct = self.direct(latent).tanh()*.008
-        return self.step_scale*(direct+F.pad(patch.flatten(2),(0,DIM-VISION)))
+        direct = (self.direct(latent).tanh()*.008
+                  + F.pad(head[...,4:].flatten(2)*.012,(0,DIM-VISION)))
+        spatial = F.pad(spatial.flatten(2),(0,DIM-VISION))
+        return self.step_scale*(direct*(ablate!="direct")+spatial*(ablate!="spatial"))
 
-    def forward(self, ticks, carry=None):
+    def forward(self, ticks, carry=None, *, ablate=None):
         """Pass a 7-tick overlap plus NEW observed ticks, never targets."""
         b, length, _ = ticks.shape
         t = length-CONTEXT+1
@@ -87,11 +91,13 @@ class Stream(PWSN):
         hi = ticks[:,:,DIM:].reshape(b,length,48,DETAIL)
         detail = torch.cat((hi[:,7:],(hi[:,7:]-hi[:,6:-1])*10),-1)
         extra = self.detail(detail.flatten(0,1))
-        world, scales, state = self.recurrent(hist,extra,carry)
+        if ablate=="detail":
+            extra = torch.zeros_like(extra)
+        world, scales, state = self.recurrent(hist,extra,carry,reset=ablate=="memory")
         x = hist.flatten(0,1)
         feat = self.prior.features(x)
         corr, latent = self.predictor(world,scales,feat)
         weights = self.prior.net(feat)[:,None]+self.residual_limits*corr.tanh()
         local = self.prior.apply_weights(x.repeat_interleave(3,0),weights.flatten(0,1))
-        pred = local.reshape(-1,3,DIM)+self.corrections(x,extra,latent)
+        pred = local.reshape(-1,3,DIM)+self.corrections(x,extra,latent,ablate)
         return pred.view(b,t,len(STEPS),DIM), state

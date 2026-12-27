@@ -6,6 +6,7 @@ import torch
 from lab.data import DETAIL, TICKS
 from lab.experiment import chunks, decide, recipe
 from lab.model import Stream, SLOTS
+from lab.predict import forecast
 from lab.sources import SPLITS, HASHES
 from pwsn.model import DIM, STEPS
 
@@ -74,3 +75,20 @@ class LabTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             trial([float("nan"),.9,.9])
         self.assertNotEqual(recipe(1,0,0)["chunk"],recipe(2,1,0)["chunk"])
+
+    @torch.no_grad()
+    def test_memory_ablation_does_not_carry_information(self):
+        x = self.ticks
+        y,_ = self.model(x,ablate="memory")
+        last,_ = self.model(x[:,-8:])
+        torch.testing.assert_close(y[:,-1],last[:,0],atol=1e-5,rtol=1e-4)
+
+    @torch.no_grad()
+    def test_prediction_matches_last_tick_of_whole_clip(self):
+        rgb = torch.randint(256,(31,24,32,3),dtype=torch.uint8)
+        pcm = torch.zeros(31,400)
+        detail = self.ticks[0,:,DIM:].reshape(31,48,-1)
+        predicted = forecast(self.model,rgb,pcm,detail,chunk=7)
+        z = self.model.encode(rgb,pcm)
+        expected,_ = self.model(torch.cat((z,detail.flatten(1)),1)[None])
+        torch.testing.assert_close(predicted,expected[0,-1],atol=1e-5,rtol=1e-4)

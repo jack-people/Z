@@ -1,0 +1,46 @@
+# 连续记忆模型的云端实验
+
+[最新结果](https://github.com/jack-people/Z/tree/pwsn-lab) · [全部实验](https://github.com/jack-people/Z/commits/pwsn-lab/) · [运行记录](https://github.com/jack-people/Z/actions/workflows/pwsn.yml)
+
+## 本地使用云端优胜模型
+
+按[主说明](../../README.md)安装依赖。以下命令在已激活虚拟环境的 `video_mvp` 目录运行。首次只下载实验分支的最新提交，之后可用第二行更新。个人视频在本地解码。
+
+```bat
+git clone --depth 1 --single-branch --branch pwsn-lab https://github.com/jack-people/Z.git runs/lab/cloud
+git -C runs/lab/cloud pull --ff-only
+python -X utf8 -m lab.predict --video "D:\videos\sample.mp4"
+```
+
+程序核对 `latest.json` 中的 SHA-256 后加载同一版本的 `best.pt`。默认观察前 300 片，可用 `--limit` 指定 8 到 1800 片。输出在 `runs/lab/forecast/`，其中 `forecast.npy` 是最后一个观察点之后 1、8、30 片的三个 512 维向量，`forecast.json` 记录版本和时间。该实验有自己的权重格式，原始 `run_pwsn.cmd` 仍加载原版模型。
+
+## 一轮实验怎样运行
+
+1. [工作流](../../.github/workflows/pwsn.yml)在北京时间约 03:17、相关代码推到 main 或手动触发时运行。只使用公开原仓库的标准 Linux CPU，实验和发布分别限时 25 分钟、4 分钟，禁止并发覆盖。定时执行可能延迟。可以在 Actions 的 PWSN lab 页面选择 Disable workflow 暂停。
+2. [片源](sources.py)来自 Wikimedia Commons 的 16 段公开实拍视频。每次都校验原文件摘要，缺失或变更会停止。每段只取前 300 片，各有 263 个可同时评估三种跨度的预测起点。按源视频划分 6 段训练、6 段验证、4 段复核。每轮从训练组拟合或复用同一套 V2 表示。首次拟合 V2 600 步并训练 PWSN-4 对照 500 步，之后从结果分支恢复固定对照。
+3. [新模型](model.py)保留四组 256 维单元，每组维护三种状态。首个预测点用前八片启动，后续每个新时间片只更新一次，使用前 16 个状态进行寻址。分段反向传播边界只截断梯度，切换视频或重播时清空状态。每段视频保存一个临时特征分片，按需读取连续小批次。
+4. [图像侧路](data.py)从同一帧等比缩放至 192×108 画布，池化时排除填充。用 12×16 子块、6×8 区域对比度和整体上下文补充原始 V2 表示。预测目标仍是原有 32×24 图像及音频的压缩特征。共享头结合历史变化、四邻域信息和可直接写入的残差。它输出特征预测，不生成高清视频。
+5. [训练与选择](experiment.py)从上一轮最佳权重继续，每轮重新创建优化器，按上一轮验证集最弱的相对增益调整跨度权重。未晋级会变更学习率、分段长度、损失比例和训练轮数，也会尝试从固定对照重新初始化。首轮参照为重新训练的 PWSN-4。每轮重测现任与候选，按三个跨度的相对 MSE 降幅等权平均，至少提升 0.2% 且任一跨度退步不超过 0.5% 才晋级。未晋级时保留原权重。
+6. 复核只在确定晋级结果后执行。发布任务仅将摘要、完整指标、原始对照权重和最佳权重写入独立的 `pwsn-lab` 分支。实验出错或上游状态异常会停止，保留上次成功提交。旧版可按该分支的历史提交取回。仓库公开，云端重训得到的权重、日志、指标也公开。不会自动替换 main 的模型代码或本机原始权重。
+
+## 如何读报告
+
+- `incumbent` 是本轮开始时的优胜者，`candidate` 是本轮挑战者。`v2_held` 将 V2 的一次输出沿用到三个时刻，`copy` 复制当前片，`mean8` 取最近八片均值。
+- 验证集的 `without_*` 行在推理时分别关闭逐片记忆、高分辨率侧路、邻域写入、直接写入。同一权重下的消融可以提示依赖程度，不能替代独立重训对照。`latest.json` 包含音频、视觉和各片源 MSE，逐片源顺序见 `splits`。
+- 已有版本的历史评测用过这些视频。反复测量同一组视频不构成新的盲测。训练和验证均使用小样本短片，且相邻窗口重叠，不能据此推断通用智能、长时理解或领先其他模型。
+- GitHub Actions 负责预设范围内的自动实验。新的架构和数据集需要代码变更及单独的验证协议。不可用复核数据选择超参数或修改晋级规则。
+
+## 本地复现实验
+
+```bat
+python -X utf8 -m lab.sources
+python -X utf8 -m lab.data
+python -X utf8 -m lab.experiment
+python -X utf8 -m lab.predict --folder runs/lab/results --video runs/v2/sources/flirt.webm
+```
+
+本地若只有云端实验的下载缓存，最后一行可改用 `runs/lab/sources/flirt.webm`。首次执行 `lab.data` 后保留 `runs/lab/reference`，后续只重复 `lab.experiment`。不同实验可指定不同的 `--out` 目录。CPU 是云端对照设置，候选训练也可以用 `--device cuda`。
+
+## 研究参考
+
+跨段传递状态的设计可对照 [Transformer-XL](https://arxiv.org/abs/1901.02860) 的分段递归。空间信息迁移可参考 [Finn 等人的视频预测工作](https://arxiv.org/abs/1605.07157)。这里实现的是 PWSN 自身的门控记忆和相邻区域特征差分，两篇工作的实验结果不能直接拿来比较。

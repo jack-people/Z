@@ -66,14 +66,17 @@ class Anchor:
 
 
 def train(steps=500,seed=42,device="cuda",out=OUT):
+    train_clips(load_data(DEV),sources(DEV),V2_FILE,out,steps,seed,device)
+
+
+def train_clips(clips,manifest,v2_file,out,steps=500,seed=42,device="cpu"):
     out.mkdir(exist_ok=True,parents=True)
     torch.set_num_threads(2)
     torch.manual_seed(seed)
     t0=time.perf_counter()
-    v2=load_v2(V2_FILE)
+    v2=load_v2(v2_file)
     m=PWSN(v2).to(device)
     target=copy.deepcopy(m.backbone).requires_grad_(False).eval()
-    clips=load_data(DEV)
     samples=[windows(v2.encode(*inputs(clip))) for clip in clips.values()]
     bank=torch.cat(samples).to(device)
     trainable=[p for p in m.parameters() if p.requires_grad]
@@ -85,8 +88,8 @@ def train(steps=500,seed=42,device="cuda",out=OUT):
     log=[]
     anchor=None
     metrics={"seed":seed,"steps":steps,"stage_change":stage,"batch":48,"device":str(device),
-             "v2_sha256":sha(V2_FILE),"horizons":STEPS,"trainable":sum(p.numel() for p in trainable),
-             "windows":len(bank),"train_files":{k:v["sha256"] for k,v in sources(DEV).items()}}
+             "v2_sha256":sha(v2_file),"horizons":STEPS,"trainable":sum(p.numel() for p in trainable),
+             "windows":len(bank),"train_files":{k:v["sha256"] for k,v in manifest.items()}}
     loss_scale=torch.tensor([1.,2.5,4.],device=device)
     for step in range(steps):
         if step==stage and steps>=10:

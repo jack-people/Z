@@ -102,6 +102,9 @@ class Backbone(nn.Module):
         address = ((q*kv[...,:64]).sum(-1)/8+kv[...,64]+age_score.unsqueeze(2)).softmax(-1)
         read = (address.unsqueeze(-1)*past).sum(3)
         state = F.layer_norm(state+read,(WIDTH,))
+        return self.mix(state,regions,ablate)
+
+    def mix(self,state,regions,ablate=-1):
         h = (self.scales(state).softmax(2)*state).sum(2).transpose(0,1)
         # Exactly one exchange. No self message. Ablations also mask outgoing messages.
         query,key,value = self.send(h.transpose(0,1).unsqueeze(2)).squeeze(2).transpose(0,1).chunk(3,-1)
@@ -114,7 +117,7 @@ class Backbone(nn.Module):
         mixed = F.layer_norm(h+self.receive(message).squeeze(2).transpose(0,1),(WIDTH,))
         logits = self.gate(mixed).squeeze(-1)
         if ablate >= 0:
-            keep = (~self.self_mask[ablate]).to(x.dtype)
+            keep = (~self.self_mask[ablate]).to(state.dtype)
             mixed = mixed*keep[None,:,None]
             logits = logits.masked_fill(self.self_mask[ablate],-1e4)
         weights = logits.softmax(1)

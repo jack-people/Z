@@ -91,7 +91,7 @@ def _audio(path, origin, count):
         return np.rint(np.diff(sums[edges]) / np.diff(edges)).astype("<i2")
 
 
-def read_video(path: Path, limit: int = 300) -> list[VideoSlice]:
+def read_video(path: Path, limit: int = 300, *, on_tick=None) -> list[VideoSlice]:
     """Sample the last displayed RGB frame at each 30 Hz tick, never the next frame."""
     if not 1 <= limit <= 1800:
         raise ValueError("limit must be between 1 and 1800 slices")
@@ -114,6 +114,8 @@ def read_video(path: Path, limit: int = 300) -> list[VideoSlice]:
             while len(samples) < limit and origin + len(samples) * STEP < stop:
                 if rgb is None:
                     rgb = current.reformat(width=WIDTH, height=HEIGHT, format="rgb24").to_ndarray().tobytes()
+                if on_tick is not None:
+                    on_tick(len(samples), current)
                 samples.append((pts, rgb))
 
         for frame in frames:

@@ -1,5 +1,7 @@
 name: PWSN lab
 on:
+  schedule:
+    - cron: '17 19 * * *'  # 03:17 Asia/Shanghai
   workflow_dispatch:
   push:
     branches: [main]
@@ -18,7 +20,7 @@ jobs:
   benchmark:
     if: github.repository == 'jack-people/Z' && github.ref == 'refs/heads/main' && github.event.repository.private == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: video_mvp
@@ -41,3 +43,76 @@ jobs:
         run: python -m pip install -q torch==2.14.1 --index-url https://download.pytorch.org/whl/cpu
       - name: Regression tests
         run: python -m unittest -q
+      - name: Restore the last approved result and frozen reference
+        id: previous
+        shell: bash
+        run: |
+          set -euo pipefail
+          origin="https://github.com/jack-people/Z.git"
+          ref=refs/heads/pwsn-lab
+          tip=$(git ls-remote --heads "$origin" "$ref" | cut -f1)
+          echo "tip=$tip" >> "$GITHUB_OUTPUT"
+          if [[ -n "$tip" ]]; then
+            git clone --quiet --depth 1 --branch pwsn-lab --single-branch "$origin" "$RUNNER_TEMP/prev"
+            test "$(git -C "$RUNNER_TEMP/prev" rev-parse HEAD)" = "$tip"
+            mkdir -p runs/lab/{results,reference}
+            for f in best.pt latest.json reference.pt; do
+              test -f "$RUNNER_TEMP/prev/$f" && test ! -L "$RUNNER_TEMP/prev/$f" || exit 1
+            done
+            cp "$RUNNER_TEMP/prev/"{best.pt,latest.json} runs/lab/results/
+            cp "$RUNNER_TEMP/prev/reference.pt" runs/lab/reference/pwsn4.pt
+          else
+            python -u -m lab.data
+          fi
+      - name: Train, validate and audit
+        run: |
+          python -u -m lab.experiment
+          cp runs/lab/reference/pwsn4.pt runs/lab/results/reference.pt
+          cat runs/lab/results/README.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lab-output
+          path: video_mvp/runs/lab/results/
+          if-no-files-found: error
+          retention-days: 1
+    outputs:
+      previous: ${{ steps.previous.outputs.tip }}
+
+  publish:
+    needs: benchmark
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lab-output
+          path: results
+      - name: Publish only validated files to pwsn-lab
+        env:
+          EXPECTED: ${{ needs.benchmark.outputs.previous }}
+          TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          origin="https://github.com/jack-people/Z.git"
+          ref=refs/heads/pwsn-lab
+          test "$(git ls-remote --heads "$origin" "$ref" | cut -f1)" = "$EXPECTED"
+          if [[ -n "$EXPECTED" ]]; then
+            git clone --quiet --depth 1 --branch pwsn-lab --single-branch "$origin" state
+            test "$(git -C state rev-parse HEAD)" = "$EXPECTED"
+          else
+            git init -q -b pwsn-lab state
+            git -C state remote add origin "$origin"
+          fi
+          for f in README.md latest.json best.pt reference.pt; do
+            test -f "results/$f" && test ! -L "results/$f" && test ! -L "state/$f" || exit 1
+            cp "results/$f" "state/$f"
+          done
+          cd state
+          echo "$(jq -er .best_sha256 latest.json)  best.pt" | sha256sum -c -
+          echo "$(jq -er .reference_sha256 latest.json)  reference.pt" | sha256sum -c -
+          git add -- README.md latest.json best.pt reference.pt
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "PWSN experiment $GITHUB_RUN_ID"
+          git -c credential.helper='!f() { if [ "$1" = get ]; then echo username=x-access-token; echo "password=$TOKEN"; fi; }; f' push origin "HEAD:$ref"

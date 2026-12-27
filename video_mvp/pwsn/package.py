@@ -10,7 +10,7 @@ from v2.data import BASE, CACHE, OUT as V2
 def main():
     root = BASE/"runs/pwsn"
     files = [BASE / p for p in (
-        "video.py", "requirements.txt", "fetch_real.py", "run_pwsn.cmd", "test_pwsn.py",
+        "video.py", "requirements.txt", "fetch_real.py", "run_pwsn.cmd", "preview_pwsn.cmd", "test_pwsn.py",
         "test_mvp.py", "test_real.py", "test_v2.py", "model.py", "real_eval.py", "run.py",
         "PWSN模型说明.md", "runs/real/sources/sources.json",
         "v2/__init__.py", "v2/model.py", "v2/data.py", "v2/predict.py", "v2/train.py", "v2/fetch_test.py")]

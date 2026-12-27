@@ -63,18 +63,18 @@ td:first-child,th:first-child{text-align:left}tbody tr:hover,tr.selected{backgro
 'use strict';
 const data=__PACKET__;
 const $=id=>document.getElementById(id),steps=[1,8,30],labels=['短期','中期','长期'],dur=['33 ms','267 ms','1 s'];
-let index=2,item,vec,i=120,j=1,raf=0,anchor;
-const fmt=n=>(n*1000).toFixed(4),pct=n=>(n>0?'+':'')+n.toFixed(2)+'%',time=n=>(item.start+n/30).toFixed(3)+' s';
+let index=data.local?0:2,item,vec,i=data.local?0:120,j=1,raf=0,anchor;
+const fmt=n=>(n*1000).toFixed(4),pct=n=>n==null?'—':(n>0?'+':'')+n.toFixed(2)+'%',time=n=>(item.start+n/30).toFixed(3)+' s';
 function floats(b){const a=atob(b),p=new Uint8Array(a.length);for(let k=0;k<a.length;k++)p[k]=a.charCodeAt(k);return new Float32Array(p.buffer)}
 function draw(id,src){let cv=$(id);cv.width=32;cv.height=24;let ctx=cv.getContext('2d'),f=ctx.createImageData(32,24);for(let k=0;k<768;k++){for(let c=0;c<3;c++)f.data[k*4+c]=src[k*3+c];f.data[k*4+3]=255}ctx.putImageData(f,0,0)}
 function decode(a,offset){const out=new Float32Array(2304);for(let b=0;b<48;b++)for(let c=0;c<48;c++){let v=0;for(let k=0;k<10;k++)v+=a[offset+b*10+k]*data.basis[c][k];let row=(b>>3)*4+Math.floor(c/12),col=(b%8)*4+Math.floor((c%12)/3);out[(row*32+col)*3+c%3]=(data.offset[c]+v*Math.sqrt(4.8))*255}return out}
-function gain(a,b){return pct(100*(1-a/b))}
+function gain(a,b){return pct(b>0?100*(1-a/b):null)}
 function drawChart(){
  const cv=$('chart'),box=cv.getBoundingClientRect(),w=box.width,h=box.height,d=window.devicePixelRatio||1;
  cv.width=w*d;cv.height=h*d;const ctx=cv.getContext('2d');ctx.scale(d,d);
  const es=item.errors[j],n=es.length,max=Math.max(...es.flat(),1e-10),log=j===2;
  const map=v=>log?Math.log1p(v*1e6):v,top=map(max)*1.05;
- const x=k=>48+(w-58)*k/(n-1),y=v=>h-22-(h-32)*map(v)/top;
+ const x=k=>48+(w-58)*k/Math.max(1,n-1),y=v=>h-22-(h-32)*map(v)/top;
  ctx.font='11px Consolas, monospace';ctx.fillStyle='#9baabe';ctx.textAlign='right';
  for(let m=0;m<=3;m++){
    const f=top*m/3,v=log?Math.expm1(f)/1e6:f;
@@ -106,17 +106,18 @@ function change(k){
    return '<button aria-pressed="'+(m===j)+'" class="'+(m===j?'on':'')+'">'+labels[m]+' · '+dur[m]+'<strong>'+pct(a.gain_v2)+'</strong><small>相对 V2 '+(s===1?'单步':'递推')+'降幅</small><small>相对复制 '+pct(a.gain_copy)+'</small></button>'
  }).join('');
  Array.from($('cards').children).forEach((b,m)=>b.onclick=()=>change(m));
- $('rows').innerHTML=data.items.map((v,k)=>'<tr class="'+(k===index?'selected':'')+'">'+row('<button data-id="'+k+'">'+v.name+'</button>'+(v.fresh?'<small>新增</small>':''),v.scores[h])+'</tr>').join('');
+ $('rows').innerHTML=data.items.map((v,k)=>'<tr class="'+(k===index?'selected':'')+'">'+row('<button data-id="'+k+'">'+(data.local?'当前视频':v.name)+'</button>'+(v.fresh?'<small>新增</small>':''),v.scores[h])+'</tr>').join('');
  $('rows').querySelectorAll('button').forEach(b=>b.onclick=()=>{select(+b.dataset.id);$('cards').scrollIntoView({block:'start'})});
- $('sum').innerHTML=['all','v2_test','fresh'].map((label,m)=>'<tr>'+row(['全部 10 段','原测试 6 段','新增 4 段'][m],data.totals[label][h].full)+'</tr>').join('');
+ if(!data.local)$('sum').innerHTML=['all','v2_test','fresh'].map((label,m)=>'<tr>'+row(['全部 10 段','原测试 6 段','新增 4 段'][m],data.totals[label][h].full)+'</tr>').join('');
  $('slider').max=item.errors[j].length-1;const a=item.scores[h];
- $('local').textContent=(j===2?'长期用对数刻度显示，V2 在部分窗口递推失稳。':'')+'本片相对 V2 降幅 '+pct(a.gain_v2)+'，胜出 '+a.wins+' / '+a.n+' 次。全组相对保持 V2 单步输出的降幅 '+gain(data.totals.all[h].full.pwsn,data.totals.all[h].full.v2_once)+'。';
+ $('local').textContent=(j===2?'长期用对数刻度显示。':'')+'本片相对 V2 降幅 '+pct(a.gain_v2)+'，胜出 '+a.wins+' / '+a.n+' 次。相对保持 V2 单步输出的降幅 '+gain(a.pwsn,a.v2_once)+'。';
  paint(i);
 }
 function select(k){
- index=k;item=data.items[k];$('src').value=k;
+ index=k;item=data.items[k];if(!data.local)$('src').value=k;
  vec={z:floats(item.z),pred:floats(item.pred),v2:floats(item.v2)};
- $('source').href=item.source;$('track').textContent=(item.fresh?'新增测试':'原测试集')+' · '+(item.audio?'有音轨':'无音轨');change(j);
+ if(!data.local)$('source').href=item.source;
+ $('track').textContent=(data.local?'本地视频':item.fresh?'新增测试':'原测试集')+' · '+(item.audio?'有音轨':'无音轨');change(j);
 }
 function stop(){cancelAnimationFrame(raf);raf=0;$('play').textContent='播放'}
 function tick(t){let q=Math.floor((t-anchor)*.03)%item.errors[j].length;if(q!==i)paint(q);raf=requestAnimationFrame(tick)}
@@ -132,8 +133,19 @@ $('export').onclick=()=>{
 };
 $('hash').textContent='PWSN-4   /   SHA-256  '+data.hash+'…';
 $('bars').innerHTML=[0,1,2,3].map(k=>'<div class="bar"><span>单元 '+(k+1)+'</span><div class="track"><b id="b'+k+'"></b></div><span id="f'+k+'"></span></div>').join('');
-for(const fresh of [false,true]){const g=document.createElement('optgroup');g.label=fresh?'新增 4 段':'原测试 6 段';data.items.forEach((v,k)=>{if(v.fresh===fresh)g.appendChild(new Option(v.name,k))});$('src').appendChild(g)}
-for(const h of [8,30]){const a=data.totals.all[h].full;$('held'+h).textContent=(100*(1-a.pwsn/a.v2_once)).toFixed(2)+'%'}
+if(data.local){
+ const clip=data.items[0],n=clip.scores[1].n+8;
+ document.title='PWSN-4 · '+clip.name;
+ document.querySelector('header strong').textContent='本地测试 · '+(n/30).toFixed(2)+' 秒 · '+clip.errors.reduce((sum,e)=>sum+e.length,0)+' 次对比';
+ document.querySelector('#cards + p').textContent='选择预测跨度，点击播放或拖动时间轴。正值表示 PWSN-4 误差更低，负值表示更高。参照误差为零时显示 —。';
+ $('src').replaceWith(Object.assign(document.createElement('strong'),{textContent:clip.name,style:'overflow-wrap:anywhere'}));
+ $('source').hidden=true;
+ $('rows').closest('section').querySelector('p').textContent='视频开头 '+(n/30).toFixed(2)+' 秒。V2 递推使用自己的输出，PWSN-4 一次预测三个时刻。真实未来仅用于对照和计分。';
+ document.querySelector('.foot span:last-child').textContent='本机离线结果 · 测试其他视频请拖到 preview_pwsn.cmd';
+}else{
+ for(const fresh of [false,true]){const g=document.createElement('optgroup');g.label=fresh?'新增 4 段':'原测试 6 段';data.items.forEach((v,k)=>{if(v.fresh===fresh)g.appendChild(new Option(v.name,k))});$('src').appendChild(g)}
+ for(const h of [8,30]){const a=data.totals.all[h].full;$('held'+h).textContent=(100*(1-a.pwsn/a.v2_once)).toFixed(2)+'%'}
+}
 if(data.control){
  $('study').hidden=false;
  $('ablation').innerHTML=steps.map((h,m)=>{const a=data.control[h];return '<tr><td>'+labels[m]+'</td><td>'+fmt(a.held)+'</td><td>'+fmt(a.local_only)+'</td><td>'+fmt(a.pwsn)+'</td><td>'+a.wins_local+' / 10 段</td></tr>'}).join('');

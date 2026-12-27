@@ -1,0 +1,24 @@
+# Local design drafts and Office lock files
+/*.docx
+~$*
+
+# Python environments, credentials and editor settings
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+.env.*
+.idea/
+.vscode/
+
+# Downloaded inputs, run outputs and local release packages
+/video_mvp/runs/
+*.zip
+*.pt
+*.pth
+/video_mvp/**/*.ts
+*.npy
+*.npz
+*.webm
+*.mp4

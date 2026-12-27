@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>V2 视频单步预测 · 独立测试回放</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f5;color:#172f37;font:14px/1.55 'Segoe UI','Microsoft YaHei',sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1130px,94vw);margin:24px auto}h1,h2,p,figure{margin:0}h1{font-size:27px;letter-spacing:.2px}h2{font-size:16px}header,.row,.ctrl,nav,.legend{display:flex;align-items:center;gap:13px;flex-wrap:wrap}header,.row{justify-content:space-between}header{margin:0 0 20px}header p,.mute,footer,small{color:#526a72}header h1 b{display:inline-block;background:#135c55;color:#fff;font:700 18px/1.65 'Segoe UI';padding:0 10px;border-radius:7px;vertical-align:4px;margin-right:11px}
+.stats{display:flex;gap:30px}.stats div{min-width:94px}.stats b{font:600 25px/1.2 'Segoe UI';color:#006e62;display:block}.stats small{font-size:12px}section{border:1px solid #d8e1df;background:#fff;border-radius:14px;padding:18px 21px;margin:14px 0;box-shadow:0 3px 8px #172f3704}button,select{font:inherit;color:inherit;background:#fff;border:1px solid #c4d2d0;border-radius:7px;padding:7px 15px;cursor:pointer}button:hover,select:hover{border-color:#0c766b}button.active,#play{background:#105f57;color:white;border-color:#105f57}nav{gap:6px}nav button{padding:6px 15px;border-color:transparent;background:#eef3f2}#frames{display:grid;grid-template-columns:repeat(3,1fr);gap:15px;margin:16px 0 12px}figure{min-width:0}figcaption{font-weight:600;display:flex;justify-content:space-between;margin-bottom:7px}figcaption small{font-weight:400}#frames canvas{width:100%;aspect-ratio:4/3;border-radius:7px;display:block;image-rendering:pixelated;background:#152a31}#frames figure:nth-child(2) figcaption{color:#007765}#frames figure:nth-child(2) canvas{outline:2px solid #159989;outline-offset:2px}.ctrl{flex-wrap:nowrap;margin:13px 0 0;gap:8px}.ctrl button{padding:6px 13px;flex-shrink:0}input{width:100%;accent-color:#13776b;cursor:pointer;min-width:0}output{font:13px Consolas,monospace;white-space:nowrap}a{color:#086d63}#note{margin-top:11px;font-size:13px;color:#55696c}#plot{width:100%;height:98px;display:block;cursor:crosshair;margin:9px 0 5px}#errors{display:flex;flex-wrap:wrap;gap:17px;align-items:center}.val{font-weight:600;margin-left:6px}.key:before{content:"";display:inline-block;width:11px;height:4px;vertical-align:4px;margin-right:6px;background:var(--tone);border-radius:1px}#bad{color:#775731}summary{cursor:pointer;font-size:16px;font-weight:600}table{border-collapse:collapse;width:100%;margin-top:12px}td,th{text-align:right;padding:9px 7px;border-bottom:1px solid #e0e8e6;white-space:nowrap}th{font-size:13px;color:#46616a}td:first-child,th:first-child{text-align:left}tr:last-child{font-weight:bold;background:#ecf6f3}footer{font-size:13px;margin-bottom:24px}#meta{font-size:13px}#winner{font-size:13px;color:#0b665b}#diff{font-weight:400}#export{font-size:13px}#review{font-weight:500;color:#39605a}select{padding:5px 10px}
+@media(max-width:790px){main{width:96vw;margin:12px auto}h1{font-size:22px}section{padding:12px}.stats{gap:13px}.stats b{font-size:22px}.stats div{min-width:82px}#frames{gap:8px}figcaption small{display:none}.ctrl{flex-wrap:wrap}input{order:-1;width:100%}nav button{padding:6px 10px}#errors{font-size:12px;gap:9px}#frames figcaption{font-size:12px}.ctrl button{padding:6px 10px}}
+</style>
+<main>
+<header><div><h1><b>V2</b>视频单步预测</h1><p>独立测试回放　6 段实拍　每段 10 秒　30 Hz</p></div>
+<div class="stats"><div><b id="cnt"></b><small>预测样本</small></div><div><b id="g1"></b><small>比复制误差低</small></div><div><b id="g2"></b><small>比均值误差低</small></div></div></header>
+<section>
+<div class="row"><nav id="scenes" aria-label="切换视频"></nav>
+<select id="mode" aria-label="画面显示方式"><option value="raw">向量直接解码</option><option value="detail">沿用上一帧细节</option><option value="err">绝对误差放大 6 倍</option></select></div>
+<div id="frames">
+<figure><figcaption>最后观测<small>历史第 8 片</small></figcaption><canvas id="last"></canvas></figure>
+<figure><figcaption><span id="what">V2 预测</span><small>向后 33.3 毫秒</small></figcaption><canvas id="next"></canvas></figure>
+<figure><figcaption>真实下一片<small>只用于评分</small></figcaption><canvas id="actual"></canvas></figure>
+</div>
+<div class="ctrl"><button id="play">播放</button><button id="prev" aria-label="上一片">◀</button><button id="fwd" aria-label="下一片">▶</button>
+<input type="range" min="0" max="291" id="seek" aria-label="选取预测时间"><output id="when"></output></div>
+<div class="row" style="margin-top:10px"><span id="meta"></span><button id="export">导出该片 512 维预测值</button></div>
+<p id="note"></p></section>
+<section><div class="row"><h2>逐片向量误差</h2><div id="winner"></div></div>
+<canvas id="plot" aria-label="三种方法的误差曲线"></canvas>
+<div class="row"><div id="errors"><span class="key" style="--tone:#007969">V2<b id="p0" class="val"></b></span>
+<span class="key" style="--tone:#ca6939">复制<b id="p1" class="val"></b></span><span class="key" style="--tone:#7474aa">8 片均值<b id="p2" class="val"></b></span></div><small>均方误差越低越好，纵轴按平方根缩放</small></div></section>
+<section><details open><summary>各段平均误差</summary><div style="overflow:auto"><table><thead><tr><th>实拍来源</th><th>V2</th><th>复制</th><th>8 片均值</th><th>相对复制降低</th><th>相对均值降低</th></tr></thead><tbody id="table"></tbody></table></div></details></section>
+<footer>模型用最近 8 片预测下一片。这里回放的是已保存的 PyTorch 测试结果。模型输出包括 480 维画面和 32 维音频表示，显示画面为 32 × 24 像素的诊断预览。向量误差与原始像素误差是不同的指标。<br>原片来自 Wikimedia Commons，均标注 CC0。模型校验值前缀 <span id="hash"></span></footer>
+</main>
+<script>
+const data=__PACKET__;
+const $=id=>document.getElementById(id), fmt=v=>v<1e-6&&v>0?v.toExponential(3):v.toFixed(8);
+let c, z, rgb, pred, frame=0, timer=0;
+function bytes(b){const a=atob(b),p=new Uint8Array(a.length);for(let i=0;i<a.length;i++)p[i]=a.charCodeAt(i);return p}
+function draw(id,src){let cv=$(id);cv.width=32;cv.height=24;let ctx=cv.getContext('2d'),f=ctx.createImageData(32,24);for(let i=0;i<768;i++){for(let j=0;j<3;j++)f.data[i*4+j]=src[i*3+j];f.data[i*4+3]=255}ctx.putImageData(f,0,0)}
+function decode(vec,offset){const res=new Float32Array(2304);for(let i=0;i<48;i++)for(let j=0;j<48;j++){
+let v=0;for(let k=0;k<10;k++)v+=vec[offset+i*10+k]*data.weights[j][k];
+let row=(i>>3)*4+Math.floor(j/12),col=(i%8)*4+Math.floor((j%12)/3);
+res[(row*32+col)*3+j%3]=(data.offset[j]+v*Math.sqrt(4.8))*255}return res}
+function chart(){
+const canvas=$('plot'),w=canvas.clientWidth,h=canvas.clientHeight,d=window.devicePixelRatio||1;
+canvas.width=w*d;canvas.height=h*d;const pen=canvas.getContext('2d');pen.scale(d,d);
+let max=Math.max(1e-14,...c.errors.flat()),xx=i=>i*(w-2)/291+1,yy=v=>h-5-Math.sqrt(v/max)*(h-12);
+pen.lineWidth=1;pen.strokeStyle='#e3eae8';for(let j=0;j<=3;j++){pen.beginPath();pen.moveTo(0,yy(max*j*j/9));pen.lineTo(w,yy(max*j*j/9));pen.stroke()}
+for(let k of [2,1,0]){pen.beginPath();pen.strokeStyle=['#007969','#ca6939','#7474aa'][k];pen.lineWidth=k?1.2:1.8;
+c.errors.forEach((a,i)=>pen.lineTo(xx(i),yy(a[k])));pen.stroke()}
+pen.strokeStyle='#142e39';pen.lineWidth=1.2;pen.beginPath();pen.moveTo(xx(frame),0);pen.lineTo(xx(frame),h);pen.stroke();
+pen.beginPath();pen.arc(xx(frame),yy(c.errors[frame][0]),4,0,Math.PI*2);pen.fillStyle='#007969';pen.fill()}
+function show(i){
+frame=(i+292)%292;$('seek').value=frame;const t=frame+8,prev=rgb.subarray((t-1)*2304,t*2304),real=rgb.subarray(t*2304,(t+1)*2304);
+const panel=decode(pred,frame*512),mode=$('mode').value;
+if(mode==='detail'){let last=decode(z,(t-1)*512);for(let j=0;j<2304;j++)panel[j]+=prev[j]-last[j]}
+if(mode==='err')for(let j=0;j<2304;j++)panel[j]=6*Math.abs(Math.min(255,Math.max(0,panel[j]))-real[j]);
+draw('last',prev);draw('next',panel);draw('actual',real);
+$('what').textContent=mode==='err'?'预测误差':'V2 预测';
+$('when').textContent=String(frame+1).padStart(3,'0')+' / 292';
+$('meta').textContent='原片 '+(c.start+t/30).toFixed(3)+' 秒　'+(c.audio?'含音轨':'无音轨')+'　该段 '+c.scores.tick_wins+' 次同时优于两条基线';
+$('note').textContent={raw:'中图由预测向量直接解码，压缩会损失细节。右图为真实采样画面。',detail:'保留最后一帧压缩时丢失的细节，只叠加模型预测的变化。此选项不改变向量得分。',err:'中图显示直接解码与真实下一片的像素差，越亮表示误差越大。'}[mode];
+let a=c.errors[frame];a.forEach((v,j)=>$('p'+j).textContent=fmt(v));
+$('winner').textContent='当前最小误差　'+['V2','复制','8 片均值'].filter((_,i)=>a[i]===Math.min(...a)).join(' / ');chart()}
+function stop(){clearInterval(timer);timer=0;$('play').textContent='播放'}
+function scene(i){stop();c=data.items[i];rgb=bytes(c.rgb);z=new Float32Array(bytes(c.z).buffer);pred=new Float32Array(bytes(c.pred).buffer);
+[...$('scenes').children].forEach((b,j)=>{b.classList.toggle('active',j===i);b.setAttribute('aria-pressed',String(j===i))});show(145)}
+function tableRow(title,s){let row=$('table').insertRow();row.insertCell().innerHTML=title;
+for(let v of [s.model,s.copy,s.mean8]) row.insertCell().textContent=fmt(v);
+for(let v of [s.gain_copy_pct,s.gain_mean_pct]) row.insertCell().textContent=v.toFixed(2)+'%'}
+data.items.forEach((v,i)=>{let b=document.createElement('button');b.textContent=v.name;b.onclick=()=>scene(i);$('scenes').append(b);
+tableRow('<a href="'+v.source+'" rel="noopener" target="_blank">'+v.name+'</a>',v.scores)});tableRow('全部',data.totals);
+$('cnt').textContent=data.totals.n.toLocaleString('en-US');$('g1').textContent=data.totals.gain_copy_pct.toFixed(2)+'%';$('g2').textContent=data.totals.gain_mean_pct.toFixed(2)+'%';$('hash').textContent=data.sha.slice(0,16);
+$('play').onclick=()=>{if(timer)stop();else{$('play').textContent='暂停';timer=setInterval(()=>show(frame+1),1000/30)}};
+$('prev').onclick=()=>{stop();show(frame-1)};$('fwd').onclick=()=>{stop();show(frame+1)};
+$('seek').oninput=e=>{stop();show(+e.target.value)};$('mode').onchange=()=>show(frame);
+$('plot').onclick=e=>{stop();show(Math.round(e.offsetX/e.target.clientWidth*291))};window.onresize=chart;
+$('export').onclick=()=>{const a=document.createElement('a'),vector=Array.from(pred.subarray(frame*512,(frame+1)*512));
+a.href=URL.createObjectURL(new Blob([JSON.stringify({clip:c.key,second:c.start+(frame+8)/30,vector})],{type:'application/json'}));
+a.download=c.key+'_'+(frame+8)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+scene(2);
+</script></html>

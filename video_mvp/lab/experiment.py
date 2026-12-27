@@ -13,6 +13,7 @@ from pwsn.train import sha
 from v2.train import scaled_errors
 from .data import BASE, LAB, TICKS, shard
 from .model import Stream
+from .evolution import evolve, proposal, smoke_check, source
 from .sources import SPLITS, HASHES
 
 START = CONTEXT-1
@@ -49,16 +50,23 @@ def recipe(round_id, misses, weak):
                 mse_weight=[.2,.4,.65,.1][k], restart=bool(misses and k==3))
 
 
-def candidate(base, incumbent, cfg, restart):
+def candidate(base, incumbent, cfg, restart, nodes=None):
     torch.manual_seed(cfg["seed"])
-    model = Stream()
+    model = Stream(nodes)
     if restart or not isinstance(incumbent,Stream):
         diff = model.load_state_dict(base.state_dict(),strict=False)
-        if diff.unexpected_keys or any(not k.startswith(("context.","detail.","direct.","spatial.","step_scale","blend"))
+        if diff.unexpected_keys or any(not k.startswith(("context.","detail.","direct.","spatial.","step_scale","blend","evolved."))
                                        for k in diff.missing_keys):
             raise ValueError(diff)
     else:
-        model.load_state_dict(incumbent.state_dict())
+        # Only transfer graph-specific projections whose input meanings are unchanged.
+        state = incumbent.state_dict()
+        if nodes!=incumbent.nodes:
+            state = {k:v for k,v in state.items()
+                     if not k.startswith("evolved.") or (nodes and k.startswith("evolved.inputs."))}
+        diff = model.load_state_dict(state,strict=False)
+        if diff.unexpected_keys or any(not k.startswith("evolved.") for k in diff.missing_keys):
+            raise ValueError(diff)
     return model
 
 
@@ -132,7 +140,7 @@ def measure(base, incumbent, challenger, rows, device, diagnostics=False):
             else:
                 preds[name] = preds["pwsn4"]
         if diagnostics:
-            for part in ("memory","detail","spatial","direct","blend"):
+            for part in ("memory","detail","spatial","direct","blend","evolved"):
                 name = "without_"+part
                 pred, carries[name] = challenger(observed,carries.get(name),ablate=part)
                 preds[name] = pred.flatten(0,1)
@@ -166,6 +174,8 @@ def save_report(path, report):
     verdict = "采用候选模型" if report["accepted"] else "保留上一版"
     lines = ["# PWSN 云端实验", "", f"第 {report['round']} 轮 · {verdict} · 当前最佳 {report['best']}",
              "", f"[云端运行记录]({report['run_url']}) · [当前最佳权重](best.pt) · [详细指标](latest.json)",
+             "", "[候选架构源码](candidate.py) · [保留架构源码](champion.py) · [实验规则](https://github.com/jack-people/Z/blob/main/video_mvp/lab/README.md)",
+             "", f"架构来源 {report['search']['origin']} · 新增预测头层数 {len(report['search']['candidate'])} · 重试 {len(report['search']['failures'])} 次",
              "", "每段取前 300 片。验证集决定是否晋级，复核集只报告结果。误差越小越好。"]
     for split,title in (("validation","验证集"),("audit","复核集")):
         lines.extend(["",f"## {title}","", " | 模型 | 33 毫秒 | 267 毫秒 | 1 秒 |".strip(),
@@ -175,7 +185,38 @@ def save_report(path, report):
     (path/"README.md").write_text("\n".join(lines)+"\n",encoding="utf8")
 
 
-def run(out, device, cache):
+def trial(base,incumbent,rows,validation,device,prev,n,cfg,proposal_path):
+    parent = getattr(incumbent,"nodes",None)
+    proposed,status = proposal(proposal_path,n)
+    if proposed and proposed==parent:
+        proposed,status = None,"unchanged"
+    failures = []
+    for attempt in range(2):
+        external = proposed is not None and attempt==0
+        nodes = proposed if external else evolve(parent,prev,n,attempt)
+        recipe_used = cfg.copy()
+        if attempt:
+            recipe_used.update(lr=cfg["lr"]/2,chunk=8)
+        print("Probing architecture", nodes, flush=True)
+        try:
+            model = candidate(base,incumbent,recipe_used,recipe_used["restart"],nodes).to(device)
+            smoke_check(model)
+            fit(model,rows,recipe_used,device)
+            recipe_used["blend_stream_v2_copy_mean"] = calibrate(model,rows,device)
+            val = measure(base,incumbent,model,validation,device,diagnostics=True)
+            decide(val)
+        except (RuntimeError,FloatingPointError,ValueError) as exc:
+            if attempt:
+                raise
+            print("Retrying with a smaller graph and a lower learning rate:",exc,flush=True)
+            failures.append(dict(error=type(exc).__name__,nodes=nodes))
+            continue
+        search = dict(origin="pwsn-proposals" if external else "automatic",proposal=status,
+                      parent=parent,candidate=nodes,failures=failures)
+        return model,recipe_used,search,val
+
+
+def run(out, device, cache, proposal_path=None):
     torch.set_num_threads(2)
     torch.use_deterministic_algorithms(device=="cpu")
     reference = BASE/"pwsn4.pt"
@@ -194,7 +235,7 @@ def run(out, device, cache):
             raise ValueError("Experiment or checkpoint changed")
         ckpt = torch.load(best_file,map_location="cpu",weights_only=True)
         if ckpt["kind"]=="stream":
-            incumbent = Stream()
+            incumbent = Stream(ckpt.get("nodes"))
         else:
             incumbent = PWSN()
         if isinstance(incumbent,Stream):
@@ -210,12 +251,10 @@ def run(out, device, cache):
     print("Round",n,cfg,flush=True)
     def data(split):
         return [shard(split,name,base,cache) for name in SPLITS[split]]
-    challenger = candidate(base,incumbent,cfg,cfg["restart"]).to(device)
     rows = data("train")
-    fit(challenger,rows,cfg,device)
-    cfg["blend_stream_v2_copy_mean"] = calibrate(challenger,rows,device)
+    validation = data("validation")
+    challenger,cfg,search,val = trial(base,incumbent,rows,validation,device,prev,n,cfg,proposal_path)
     cfg["calibration_start"] = CALIBRATION_START
-    val = measure(base,incumbent,challenger,data("validation"),device,diagnostics=True)
     accepted, gain = decide(val)
     best = challenger if accepted else incumbent
     best_name = f"stream-r{n}" if accepted else prev.get("best","PWSN-4")
@@ -223,11 +262,15 @@ def run(out, device, cache):
     audit = measure(base,incumbent,challenger,data("audit"),device)
     out.mkdir(parents=True,exist_ok=True)
     if accepted or not prev:
-        torch.save(dict(kind="stream" if isinstance(best,Stream) else "pwsn4",
+        torch.save(dict(kind="stream" if isinstance(best,Stream) else "pwsn4",nodes=getattr(best,"nodes",None),
                         state=best.cpu().state_dict()),best_file)
+    for filename,net in (("candidate.py",challenger),("champion.py",best)):
+        (out/filename).write_text(source(net),encoding="utf8")
+    search.update(champion=getattr(best,"nodes",None),
+                  candidate_sha256=sha(out/"candidate.py"),champion_sha256=sha(out/"champion.py"))
     url = "https://github.com/jack-people/Z/actions/runs/"+os.environ.get("GITHUB_RUN_ID","")
     report = dict(protocol=PROTOCOL,round=n,commit=os.environ.get("GITHUB_SHA","local"),
-                  run_url=url,recipe=cfg,accepted=accepted,gain=gain,best=best_name,
+                  run_url=url,recipe=cfg,accepted=accepted,gain=gain,best=best_name,search=search,
                   best_sha256=sha(best_file),reference_sha256=sha(reference),
                   misses=0 if accepted else misses+1,weak=int(np.argmin(gain)),
                   sources=HASHES,splits={k:list(v) for k,v in SPLITS.items()},
@@ -240,6 +283,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--out",type=Path,default=LAB/"results")
     parser.add_argument("--device",choices=("cpu","cuda"),default="cpu")
+    parser.add_argument("--proposal",type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as root:
-        run(args.out,args.device,root)
+        run(args.out,args.device,root,args.proposal)

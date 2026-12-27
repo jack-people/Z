@@ -5,13 +5,16 @@ from torch.nn import functional as F
 from pwsn.model import PWSN, WIDTH, UNITS, R, STEPS, CONTEXT, HZ
 from v2.model import DIM, VISION
 from .data import DETAIL
+from .evolution import compile_head
 
 SLOTS = 16
 
 
 class Stream(PWSN):
-    def __init__(self):
+    def __init__(self,nodes=None):
         super().__init__()
+        self.nodes = nodes
+        self.evolved = compile_head(nodes) if nodes is not None else None
         self.detail = nn.Sequential(nn.Linear(DETAIL*2,32), nn.SiLU(), nn.Linear(32,R))
         self.context = nn.Linear(WIDTH,16)
         # Shared head, per-cell local and pooled high-resolution features.
@@ -106,6 +109,8 @@ class Stream(PWSN):
         weights = self.prior.net(feat)[:,None]+self.residual_limits*corr.tanh()
         local = self.prior.apply_weights(x.repeat_interleave(3,0),weights.flatten(0,1))
         pred = local.reshape(-1,3,DIM)+self.corrections(x,extra,latent,ablate)
+        if self.evolved is not None and ablate!="evolved":
+            pred = pred+self.evolved(x,latent)
         if not self.training and ablate!="blend":
             pred = (self.components(pred,x)*self.blend[None,:,:,None]).sum(2)
         return pred.view(b,t,len(STEPS),DIM), state

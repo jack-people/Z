@@ -18,7 +18,7 @@ def load_best(folder):
     if sha(path)!=info["best_sha256"]:
         raise ValueError("The checkpoint and report do not match")
     ckpt = torch.load(path,map_location="cpu",weights_only=True)
-    net = {"stream":Stream,"pwsn4":PWSN}[ckpt["kind"]]()
+    net = {"stream":lambda:Stream(ckpt.get("nodes")),"pwsn4":PWSN}[ckpt["kind"]]()
     if isinstance(net,Stream):
         # Before per-horizon calibration, all weight went to the stream.
         ckpt["state"].setdefault("blend",net.blend.clone())

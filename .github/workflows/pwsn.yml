@@ -64,9 +64,18 @@ jobs:
           else
             python -u -m lab.data
           fi
-      - name: Train, validate and audit
+      - name: Read an optional architecture proposal as data only
         run: |
-          python -u -m lab.experiment
+          url="https://raw.githubusercontent.com/jack-people/Z/pwsn-proposals/proposal.json"
+          if curl -qfsS --proto '=https' --max-filesize 2048 --max-time 15 --retry 1 "$url" -o "$RUNNER_TEMP/proposal.json"; then
+            cp "$RUNNER_TEMP/proposal.json" runs/lab/proposal.json
+          else
+            echo "No proposal available. Using validation-guided search."
+          fi
+      - name: Evolve architecture, train, validate and audit
+        run: |
+          python -u -m lab.experiment --proposal runs/lab/proposal.json
+          python -m lab.verify runs/lab/results
           cp runs/lab/reference/pwsn4.pt runs/lab/results/reference.pt
           cat runs/lab/results/README.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -89,7 +98,7 @@ jobs:
         with:
           name: lab-output
           path: results
-      - name: Publish only validated files to pwsn-lab
+      - name: Commit tested model source and checkpoints to pwsn-lab
         env:
           EXPECTED: ${{ needs.benchmark.outputs.previous }}
           TOKEN: ${{ github.token }}
@@ -106,13 +115,15 @@ jobs:
             git init -q -b pwsn-lab state
             git -C state remote add origin "$origin"
           fi
-          for f in README.md latest.json best.pt reference.pt; do
+          for f in README.md latest.json best.pt reference.pt candidate.py champion.py; do
             test -f "results/$f" && test ! -L "results/$f" && test ! -L "state/$f" || exit 1
             cp "results/$f" "state/$f"
           done
           cd state
           echo "$(jq -er .best_sha256 latest.json)  best.pt" | sha256sum -c -
           echo "$(jq -er .reference_sha256 latest.json)  reference.pt" | sha256sum -c -
-          git add -- README.md latest.json best.pt reference.pt
+          echo "$(jq -er .search.candidate_sha256 latest.json)  candidate.py" | sha256sum -c -
+          echo "$(jq -er .search.champion_sha256 latest.json)  champion.py" | sha256sum -c -
+          git add -- README.md latest.json best.pt reference.pt candidate.py champion.py
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "PWSN experiment $GITHUB_RUN_ID"
           git -c credential.helper='!f() { if [ "$1" = get ]; then echo username=x-access-token; echo "password=$TOKEN"; fi; }; f' push origin "HEAD:$ref"

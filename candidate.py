@@ -2,7 +2,7 @@
 import torch
 from lab.model import Stream
 
-NODES = [['diff', 1, 2], ['product', 4, 3], ['add', 5, 1], ['product', 6, 0]]
+NODES = [['diff', 1, 2], ['product', 4, 3], ['add', 5, 1]]
 
 
 def build():
@@ -19,7 +19,7 @@ def forward(self, history, latent):
     mul_1 = sub_1 * 5
     inputs_0 = getattr(self.inputs, "0")(mul);  mul = None
     tanh = inputs_0.tanh();  inputs_0 = None
-    expand = tanh.expand(-1, 3, -1);  tanh = None
+    expand = tanh.expand(-1, 3, -1);  tanh = expand = None
     inputs_1 = getattr(self.inputs, "1")(mul_1);  mul_1 = None
     tanh_1 = inputs_1.tanh();  inputs_1 = None
     expand_1 = tanh_1.expand(-1, 3, -1);  tanh_1 = None
@@ -38,16 +38,13 @@ def forward(self, history, latent):
     add = tanh_5 + expand_1;  tanh_5 = expand_1 = None
     layers_2 = getattr(self.layers, "2")(add);  add = None
     tanh_6 = layers_2.tanh();  layers_2 = None
-    mul_3 = tanh_6 * expand;  tanh_6 = expand = None
-    layers_3 = getattr(self.layers, "3")(mul_3);  mul_3 = None
-    tanh_7 = layers_3.tanh();  layers_3 = None
-    output = self.output(tanh_7);  tanh_7 = None
-    tanh_8 = output.tanh();  output = None
-    chunk = tanh_8.chunk(2, -1);  tanh_8 = None
+    output = self.output(tanh_6);  tanh_6 = None
+    tanh_7 = output.tanh();  output = None
+    chunk = tanh_7.chunk(2, -1);  tanh_7 = None
     getitem_2 = chunk[0]
     getitem_3 = chunk[1];  chunk = None
-    mul_4 = 0.008 * getitem_2;  getitem_2 = None
-    mul_5 = 0.5 * getitem_3;  getitem_3 = None
-    mul_6 = mul_5 * sub_1;  mul_5 = sub_1 = None
-    sub_3 = mul_4 - mul_6;  mul_4 = mul_6 = None
+    mul_3 = 0.008 * getitem_2;  getitem_2 = None
+    mul_4 = 0.5 * getitem_3;  getitem_3 = None
+    mul_5 = mul_4 * sub_1;  mul_4 = sub_1 = None
+    sub_3 = mul_3 - mul_5;  mul_3 = mul_5 = None
     return sub_3

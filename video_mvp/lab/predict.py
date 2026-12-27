@@ -19,6 +19,9 @@ def load_best(folder):
         raise ValueError("The checkpoint and report do not match")
     ckpt = torch.load(path,map_location="cpu",weights_only=True)
     net = {"stream":Stream,"pwsn4":PWSN}[ckpt["kind"]]()
+    if isinstance(net,Stream):
+        # Before per-horizon calibration, all weight went to the stream.
+        ckpt["state"].setdefault("blend",net.blend.clone())
     net.load_state_dict(ckpt["state"],strict=True)
     return net.eval(),info
 

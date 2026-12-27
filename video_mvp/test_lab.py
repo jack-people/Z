@@ -4,11 +4,11 @@ import unittest
 import numpy as np
 import torch
 from lab.data import DETAIL, TICKS
-from lab.experiment import chunks, decide, recipe
+from lab.experiment import chunks, decide, recipe, choose_blend, candidate, calibrate
 from lab.model import Stream, SLOTS
 from lab.predict import forecast
 from lab.sources import SPLITS, HASHES
-from pwsn.model import DIM, STEPS
+from pwsn.model import DIM, STEPS, PWSN
 
 
 class LabTests(unittest.TestCase):
@@ -92,3 +92,19 @@ class LabTests(unittest.TestCase):
         z = self.model.encode(rgb,pcm)
         expected,_ = self.model(torch.cat((z,detail.flatten(1)),1)[None])
         torch.testing.assert_close(predicted,expected[0,-1],atol=1e-5,rtol=1e-4)
+
+    def test_horizon_calibration(self):
+        d = torch.eye(4).repeat(3,1,1)
+        for i in range(3):
+            d[i,i+1,i+1] = 0
+        w = choose_blend(d)
+        torch.testing.assert_close(w.sum(1),torch.ones(3))
+        self.assertTrue((w[:,0]>=.25).all())
+        self.assertEqual(w.argmax(1).tolist(),[1,2,3])
+        base = PWSN()
+        net = candidate(base,base,recipe(3,2,2),False).eval()
+        rows = [np.random.default_rng(0).normal(size=(TICKS,DIM+48*DETAIL)).astype("f")]
+        calibrate(net,rows,"cpu")
+        torch.testing.assert_close(net.blend.sum(1),torch.ones(3))
+        clone = candidate(base,net,recipe(4,0,0),False)
+        torch.testing.assert_close(clone.blend,net.blend)

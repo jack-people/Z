@@ -18,11 +18,12 @@ from .sources import SPLITS, HASHES
 START = CONTEXT-1
 COUNT = TICKS-START-max(STEPS)
 PROTOCOL = "public16-300-v1"
+CALIBRATION_START = 210
 
 
-def chunks(rows, size, device):
-    for left in range(0,COUNT,size):
-        right = min(left+size,COUNT)
+def chunks(rows, size, device, count=COUNT):
+    for left in range(0,count,size):
+        right = min(left+size,count)
         block = np.stack([r[left:right+START+max(STEPS)] for r in rows])
         pack = torch.from_numpy(block).to(device)
         observed = pack[:,:START+right-left]
@@ -53,7 +54,7 @@ def candidate(base, incumbent, cfg, restart):
     model = Stream()
     if restart or not isinstance(incumbent,Stream):
         diff = model.load_state_dict(base.state_dict(),strict=False)
-        if diff.unexpected_keys or any(not k.startswith(("context.","detail.","direct.","spatial.","step_scale"))
+        if diff.unexpected_keys or any(not k.startswith(("context.","detail.","direct.","spatial.","step_scale","blend"))
                                        for k in diff.missing_keys):
             raise ValueError(diff)
     else:
@@ -69,7 +70,8 @@ def fit(model, rows, cfg, device):
     weights = torch.tensor(cfg["emphasis"],device=device)
     for epoch in range(cfg["epochs"]):
         state = None
-        for observed, target in chunks(rows,cfg["chunk"],device):
+        train_count = CALIBRATION_START-START-max(STEPS)
+        for observed, target in chunks(rows,cfg["chunk"],device,train_count):
             pred, state = model(observed,state)
             state = state.detach()  # truncate gradients, keep each stream's values
             err = (pred-target).reshape(-1,3,DIM)
@@ -83,6 +85,36 @@ def fit(model, rows, cfg, device):
             opt.step()
         print(f"epoch {epoch+1}, last loss {loss.detach().mean().item():.6f}",flush=True)
     return model.eval()
+
+
+def choose_blend(gram):
+    """Convex four-way grid. Always retain at least a quarter of the stream."""
+    grid = torch.tensor([[20-i-j-k,i,j,k] for i in range(16) for j in range(16-i)
+                         for k in range(16-i-j)],dtype=gram.dtype,device=gram.device)/20
+    costs = ((grid@gram)*grid).sum(-1)
+    return grid[costs.argmin(1)]
+
+
+@torch.no_grad()
+def calibrate(net, rows, device):
+    # The final 90 ticks of each TRAINING source do not enter the stream
+    # optimizer. Warm the recurrent state on the prefix and use 60 origins
+    # wholly inside the tail for the tiny horizon-specific regression.
+    gram = torch.zeros(len(STEPS),4,4,dtype=torch.float64,device=device)
+    state = None
+    tick = START
+    for x,y in chunks(rows,24,device):
+        raw,state = net(x,state,ablate="blend")
+        skip = max(0,CALIBRATION_START-tick)
+        tick += raw.shape[1]
+        if skip>=raw.shape[1]:
+            continue
+        xs = history(x[:,skip:])
+        preds = net.components(raw[:,skip:].flatten(0,1),xs)
+        errors = (preds-y[:,skip:].flatten(0,1).unsqueeze(2)).double()
+        gram += (errors@errors.transpose(-1,-2)).sum(0)
+    net.blend.copy_(choose_blend(gram))
+    return net.blend.tolist()
 
 
 @torch.no_grad()
@@ -100,7 +132,7 @@ def measure(base, incumbent, challenger, rows, device, diagnostics=False):
             else:
                 preds[name] = preds["pwsn4"]
         if diagnostics:
-            for part in ("memory","detail","spatial","direct"):
+            for part in ("memory","detail","spatial","direct","blend"):
                 name = "without_"+part
                 pred, carries[name] = challenger(observed,carries.get(name),ablate=part)
                 preds[name] = pred.flatten(0,1)
@@ -165,6 +197,8 @@ def run(out, device, cache):
             incumbent = Stream()
         else:
             incumbent = PWSN()
+        if isinstance(incumbent,Stream):
+            ckpt["state"].setdefault("blend",incumbent.blend.clone())
         incumbent.load_state_dict(ckpt["state"])
         incumbent.to(device).eval()
         for key, value in base.encoder.state_dict().items():
@@ -177,7 +211,10 @@ def run(out, device, cache):
     def data(split):
         return [shard(split,name,base,cache) for name in SPLITS[split]]
     challenger = candidate(base,incumbent,cfg,cfg["restart"]).to(device)
-    fit(challenger,data("train"),cfg,device)
+    rows = data("train")
+    fit(challenger,rows,cfg,device)
+    cfg["blend_stream_v2_copy_mean"] = calibrate(challenger,rows,device)
+    cfg["calibration_start"] = CALIBRATION_START
     val = measure(base,incumbent,challenger,data("validation"),device,diagnostics=True)
     accepted, gain = decide(val)
     best = challenger if accepted else incumbent

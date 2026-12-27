@@ -21,6 +21,12 @@ class Stream(PWSN):
             nn.init.zeros_(layer.weight)
             nn.init.zeros_(layer.bias)
         self.register_buffer("step_scale",torch.tensor([.35,.8,1.]).reshape(1,3,1))
+        self.register_buffer("blend",torch.tensor([[1.,0.,0.,0.]]*len(STEPS)))
+
+    def components(self, pred, x):
+        # Same causal inputs for the stream and three fixed alternatives.
+        others = torch.stack((self.prior(x),x[:,-1],x.mean(1)),1)
+        return torch.cat((pred.unsqueeze(2),others[:,None].expand(-1,len(STEPS),-1,-1)),2)
 
     def recurrent(self, histories, extra, carry, reset=False):
         # Input B x T x 8 x D. Overlap is used for local statistics only.
@@ -100,4 +106,6 @@ class Stream(PWSN):
         weights = self.prior.net(feat)[:,None]+self.residual_limits*corr.tanh()
         local = self.prior.apply_weights(x.repeat_interleave(3,0),weights.flatten(0,1))
         pred = local.reshape(-1,3,DIM)+self.corrections(x,extra,latent,ablate)
+        if not self.training and ablate!="blend":
+            pred = (self.components(pred,x)*self.blend[None,:,:,None]).sum(2)
         return pred.view(b,t,len(STEPS),DIM), state
